@@ -1,4 +1,4 @@
-# Finance Tracker (VERSION 02 SOON)
+# Finance Tracker (VERSION 2.0.0 SOON)
 
 A containerised Python API deployed on AWS ECS Fargate with Terraform.
 
