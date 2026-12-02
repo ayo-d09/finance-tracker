@@ -1,17 +1,54 @@
 import psycopg2
+from fastapi import FastAPI, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse
 from psycopg2.extras import RealDictCursor
 
-from fastapi import FastAPI, HTTPException, Response, status
-
-from .database import get_connection
+from .config import ConfigurationError
+from .database import check_database_readiness, database_connection
 from .schemas import EntryCreate, EntryResponse, SummaryResponse
 
 
 app = FastAPI()
 
+
+@app.exception_handler(ConfigurationError)
+def configuration_error_handler(request: Request, error: ConfigurationError):
+    """A misconfigured deployment is a server error, not a retryable outage."""
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={"detail": "Database configuration is invalid."},
+    )
+
+
+@app.exception_handler(psycopg2.OperationalError)
+def database_unavailable_handler(request: Request, error: psycopg2.OperationalError):
+    """Connection failures are transient: clients may safely retry later."""
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"detail": "Database is temporarily unavailable."},
+    )
+
+
+@app.exception_handler(psycopg2.Error)
+def database_error_handler(request: Request, error: psycopg2.Error):
+    """Other database errors are unexpected and need investigation."""
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={"detail": "Database operation failed."},
+    )
+
+
 @app.get("/health")
 def health_check():
     return {"status": "ok"}
+
+
+@app.get("/ready")
+def readiness_check():
+    """Readiness: only send traffic to this app when the database is reachable."""
+    check_database_readiness()
+    return {"status": "ready"}
+
 
 @app.post(
     "/entries",
@@ -19,9 +56,7 @@ def health_check():
     status_code=status.HTTP_201_CREATED,
 )
 def create_entry(entry: EntryCreate):
-    connection = get_connection()
-
-    try:
+    with database_connection() as connection:
         with connection.cursor(cursor_factory=RealDictCursor) as cursor:
             cursor.execute(
                 """
@@ -36,55 +71,28 @@ def create_entry(entry: EntryCreate):
                     entry.date,
                 ),
             )
-
             saved_entry = cursor.fetchone()
 
-        connection.commit()
-
-        return EntryResponse(**saved_entry)
-
-    except psycopg2.Error as error:
-        connection.rollback()
-        raise HTTPException(
-            status_code=500,
-            detail="Failed to save entry to database.",
-        ) from error
-
-    finally:
-        connection.close()
+    return EntryResponse(**saved_entry)
 
 
 @app.get("/entries", response_model=list[EntryResponse])
 def get_entries():
-    connection = get_connection()
-
-    try:
+    with database_connection() as connection:
         with connection.cursor(cursor_factory=RealDictCursor) as cursor:
             cursor.execute("""
                 SELECT id, amount, type, description, date, created_at
                 FROM entries
                 ORDER BY date DESC, id DESC;
             """)
-
             entries = cursor.fetchall()
 
-        return [EntryResponse(**entry) for entry in entries]
-
-    except psycopg2.Error as error:
-        raise HTTPException(
-            status_code=500,
-            detail="Failed to retrieve entries from database.",
-        ) from error
-
-    finally:
-        connection.close()
+    return [EntryResponse(**entry) for entry in entries]
 
 
 @app.put("/entries/{entry_id}", response_model=EntryResponse)
 def update_entry(entry_id: int, entry: EntryCreate):
-    connection = get_connection()
-
-    try:
+    with database_connection() as connection:
         with connection.cursor(cursor_factory=RealDictCursor) as cursor:
             cursor.execute(
                 """
@@ -104,35 +112,20 @@ def update_entry(entry_id: int, entry: EntryCreate):
                     entry_id,
                 ),
             )
-
             updated_entry = cursor.fetchone()
 
         if updated_entry is None:
             raise HTTPException(
-                status_code=404,
+                status_code=status.HTTP_404_NOT_FOUND,
                 detail="Entry not found.",
             )
 
-        connection.commit()
-
-        return EntryResponse(**updated_entry)
-
-    except psycopg2.Error as error:
-        connection.rollback()
-        raise HTTPException(
-            status_code=500,
-            detail="Failed to update entry.",
-        ) from error
-
-    finally:
-        connection.close()
+    return EntryResponse(**updated_entry)
 
 
 @app.delete("/entries/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_entry(entry_id: int):
-    connection = get_connection()
-
-    try:
+    with database_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
@@ -142,35 +135,20 @@ def delete_entry(entry_id: int):
                 """,
                 (entry_id,),
             )
-
             deleted_entry = cursor.fetchone()
 
         if deleted_entry is None:
             raise HTTPException(
-                status_code=404,
+                status_code=status.HTTP_404_NOT_FOUND,
                 detail="Entry not found.",
             )
 
-        connection.commit()
-
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-    except psycopg2.Error as error:
-        connection.rollback()
-        raise HTTPException(
-            status_code=500,
-            detail="Failed to delete entry.",
-        ) from error
-
-    finally:
-        connection.close()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @app.get("/summary", response_model=SummaryResponse)
 def get_summary():
-    connection = get_connection()
-
-    try:
+    with database_connection() as connection:
         with connection.cursor(cursor_factory=RealDictCursor) as cursor:
             cursor.execute(
                 """
@@ -180,20 +158,7 @@ def get_summary():
                 FROM entries;
                 """
             )
-
             summary = cursor.fetchone()
 
-        summary["balance"] = (
-            summary["total_income"] - summary["total_expenses"]
-        )
-
-        return SummaryResponse(**summary)
-
-    except psycopg2.Error as error:
-        raise HTTPException(
-            status_code=500,
-            detail="Failed to retrieve financial summary.",
-        ) from error
-
-    finally:
-        connection.close()
+    summary["balance"] = summary["total_income"] - summary["total_expenses"]
+    return SummaryResponse(**summary)

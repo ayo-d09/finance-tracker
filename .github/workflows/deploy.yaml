@@ -46,13 +46,41 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r app/requirements.txt
+          pip install -r app/requirements.txt -r app/requirements-dev.txt
 
       - name: Initialize database
         run: python -m app.src.init_db
 
-      - name: Run tests
-        run: python -m pytest app/tests -v
+      - name: Create isolated test database
+        run: |
+          python - <<'PY'
+          import psycopg2
+
+          connection = psycopg2.connect(
+              host="localhost",
+              port=5432,
+              dbname="financetracker",
+              user="financeadmin",
+              password="test_password",
+          )
+          connection.autocommit = True
+          with connection.cursor() as cursor:
+              cursor.execute("CREATE DATABASE financetracker_test;")
+          connection.close()
+          PY
+
+      - name: Run unit tests
+        run: python -m pytest -q
+
+      - name: Run integration tests
+        env:
+          TEST_DB_HOST: localhost
+          TEST_DB_PORT: 5432
+          TEST_DB_NAME: financetracker_test
+          TEST_DB_USER: financeadmin
+          TEST_DB_PASSWORD: test_password
+          RUN_INTEGRATION: "1"
+        run: python -m pytest -m integration -q
 
   build_and_deploy:
     needs: test

@@ -45,4 +45,36 @@ A containerised Python API deployed on AWS ECS Fargate with Terraform.
 ```bash
 bash scripts/destroy.sh
 ```
+
 <img width="3840" height="3176" alt="outflow-architecture" src="https://github.com/user-attachments/assets/d7b687c5-aef3-4a02-80ea-17d398f604bc" />
+
+## Tests
+
+Unit tests need no database:
+
+```bash
+.venv/bin/python -m pytest -q
+```
+
+Integration tests need a disposable PostgreSQL database. Start one locally with:
+
+```bash
+docker run --rm --name outflow-test-db \
+  -e POSTGRES_USER=financeadmin \
+  -e POSTGRES_PASSWORD=test_password \
+  -e POSTGRES_DB=financetracker_test \
+  -p 5433:5432 \
+  postgres:16
+```
+
+Then run only the integration tests against it:
+
+```bash
+RUN_INTEGRATION=1 \
+TEST_DB_HOST=localhost TEST_DB_PORT=5433 \
+TEST_DB_NAME=financetracker_test \
+TEST_DB_USER=financeadmin TEST_DB_PASSWORD=test_password \
+.venv/bin/python -m pytest -m integration -q
+```
+
+The suite refuses to run if `TEST_DB_NAME` does not contain `test` or matches the application's `DB_NAME`. CI uses the same environment variables with its PostgreSQL service container.

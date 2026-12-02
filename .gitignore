@@ -1,18 +1,26 @@
-#Terraform 
+# Terraform
 .terraform/
 *.tfstate
-*.tfstate.backup
+*.tfstate.*
 .terraform.tfstate
-.terraform.lock.hcl
 
-#Env
-*.env
+# Environment files and secrets
+.env
+.env.*
+!.env.example
 *.pem
 
-#Python 
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
 .venv/
+.pytest_cache/
 
-#Docker
-.dockerignore
+# Docker
+# Keep .dockerignore tracked by Git
+
+# macOS
+.DS_Store
+
+# Archify generated reports
+.archify/
