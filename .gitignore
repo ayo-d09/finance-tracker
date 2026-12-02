@@ -15,6 +15,7 @@ __pycache__/
 *.py[cod]
 .venv/
 .pytest_cache/
+.pytest.ini
 
 # Docker
 # Keep .dockerignore tracked by Git
@@ -24,3 +25,5 @@ __pycache__/
 
 # Archify generated reports
 .archify/
+
+docs/
