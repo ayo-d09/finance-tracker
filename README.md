@@ -45,3 +45,4 @@ A containerised Python API deployed on AWS ECS Fargate with Terraform.
 ```bash
 bash scripts/destroy.sh
 ```
+<img width="3840" height="3176" alt="outflow-architecture" src="https://github.com/user-attachments/assets/d7b687c5-aef3-4a02-80ea-17d398f604bc" />
