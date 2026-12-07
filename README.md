@@ -1,4 +1,4 @@
-# Finance Tracker (VERSION 2.0 SOON)
+# Finance Tracker (OutFlow)
 
 A containerised Python API deployed on AWS ECS Fargate with Terraform.
 
