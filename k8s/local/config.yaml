@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: outflow-config
+  namespace: outflow
+data:
+  DB_HOST: outflow-postgres
+  DB_PORT: "5432"
+  DB_NAME: financetracker
+  DB_USER: financeadmin
