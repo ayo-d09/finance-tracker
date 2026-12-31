@@ -22,7 +22,7 @@ VALID_ENV = {
 def clean_env(monkeypatch):
     """Isolate config tests from the real .env file and the process environment."""
     monkeypatch.setattr(config, "load_dotenv", lambda **_: None)
-    for name in (*config.REQUIRED_DB_VARS, *TEST_DB_VARS):
+    for name in (*config.REQUIRED_DB_VARS, config.DB_PASSWORD_FILE_VAR, *TEST_DB_VARS):
         monkeypatch.delenv(name, raising=False)
     return monkeypatch
 
@@ -59,6 +59,7 @@ def test_missing_variables_are_named(clean_env):
     message = str(error.value)
     assert "DB_USER" in message
     assert "DB_PASSWORD" in message
+    assert "DB_PASSWORD_FILE" in message
 
 
 def test_invalid_port_is_rejected(clean_env):
@@ -139,3 +140,101 @@ def test_invalid_test_db_port_names_test_var(clean_env):
 
     with pytest.raises(ConfigurationError, match="TEST_DB_PORT must be an integer"):
         load_database_settings()
+
+
+def test_loads_password_from_file_stripping_trailing_newlines(clean_env, tmp_path):
+    password_file = tmp_path / "db_password"
+    password_file.write_text("rotated-secret\r\n", encoding="utf-8")
+    set_env(clean_env, DB_PASSWORD=None, DB_PASSWORD_FILE=str(password_file))
+
+    settings = load_database_settings()
+
+    assert settings.password == "rotated-secret"
+
+
+def test_password_file_preserves_non_newline_whitespace(clean_env, tmp_path):
+    password_file = tmp_path / "db_password"
+    password_file.write_text("  padded-secret  \n", encoding="utf-8")
+    set_env(clean_env, DB_PASSWORD=None, DB_PASSWORD_FILE=str(password_file))
+
+    settings = load_database_settings()
+
+    assert settings.password == "  padded-secret  "
+
+
+def test_password_file_is_read_on_each_load(clean_env, tmp_path):
+    password_file = tmp_path / "db_password"
+    password_file.write_text("first-secret\n", encoding="utf-8")
+    set_env(clean_env, DB_PASSWORD=None, DB_PASSWORD_FILE=str(password_file))
+
+    assert load_database_settings().password == "first-secret"
+
+    password_file.write_text("second-secret\n", encoding="utf-8")
+
+    assert load_database_settings().password == "second-secret"
+
+
+def test_setting_both_password_and_password_file_is_rejected(clean_env, tmp_path):
+    password_file = tmp_path / "db_password"
+    password_file.write_text("file-secret\n", encoding="utf-8")
+    set_env(
+        clean_env,
+        DB_PASSWORD="env-secret",
+        DB_PASSWORD_FILE=str(password_file),
+    )
+
+    with pytest.raises(ConfigurationError) as error:
+        load_database_settings()
+
+    message = str(error.value)
+    assert "DB_PASSWORD" in message
+    assert "DB_PASSWORD_FILE" in message
+    assert "env-secret" not in message
+    assert "file-secret" not in message
+
+
+def test_missing_password_file_is_rejected(clean_env, tmp_path):
+    missing_file = tmp_path / "does-not-exist"
+    set_env(clean_env, DB_PASSWORD=None, DB_PASSWORD_FILE=str(missing_file))
+
+    with pytest.raises(ConfigurationError, match="DB_PASSWORD_FILE could not be read"):
+        load_database_settings()
+
+
+@pytest.mark.parametrize("content", ["", "\n", "   \r\n"])
+def test_empty_password_file_is_rejected(clean_env, tmp_path, content):
+    password_file = tmp_path / "db_password"
+    password_file.write_text(content, encoding="utf-8")
+    set_env(clean_env, DB_PASSWORD=None, DB_PASSWORD_FILE=str(password_file))
+
+    with pytest.raises(ConfigurationError, match="DB_PASSWORD_FILE is empty"):
+        load_database_settings()
+
+
+def test_directory_as_password_file_is_rejected(clean_env, tmp_path):
+    set_env(clean_env, DB_PASSWORD=None, DB_PASSWORD_FILE=str(tmp_path))
+
+    with pytest.raises(ConfigurationError, match="DB_PASSWORD_FILE could not be read"):
+        load_database_settings()
+
+
+def test_invalid_utf8_password_file_is_rejected(clean_env, tmp_path):
+    password_file = tmp_path / "db_password"
+    password_file.write_bytes(b"\xff\xfe\x00")
+    set_env(clean_env, DB_PASSWORD=None, DB_PASSWORD_FILE=str(password_file))
+
+    with pytest.raises(ConfigurationError, match="DB_PASSWORD_FILE could not be read"):
+        load_database_settings()
+
+
+def test_test_db_vars_take_precedence_over_password_file(clean_env, tmp_path):
+    set_env(
+        clean_env,
+        DB_PASSWORD=None,
+        DB_PASSWORD_FILE=str(tmp_path / "missing-password-file"),
+    )
+    set_test_env(clean_env)
+
+    settings = load_database_settings()
+
+    assert settings.password == "test-password"
